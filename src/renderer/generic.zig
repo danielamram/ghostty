@@ -14,6 +14,7 @@ const math = @import("../math.zig");
 const Surface = @import("../Surface.zig");
 const link = @import("link.zig");
 const cellpkg = @import("cell.zig");
+const bidi = @import("bidi.zig");
 const noMinContrast = cellpkg.noMinContrast;
 const constraintWidth = cellpkg.constraintWidth;
 const isCovering = cellpkg.isCovering;
@@ -2985,6 +2986,11 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 },
             };
             run_iter_opts.applyBreakConfig(self.config.font_shaping_break);
+
+            // Visual column for each logical column, so RTL text is drawn
+            // right to left. Null when the row has no RTL text.
+            const vmap = try bidi.visualMap(self.alloc, cells_raw[0..cells_len]);
+            defer if (vmap) |m| self.alloc.free(m);
             var run_iter = self.font_shaper.runIterator(run_iter_opts);
             var shaper_run: ?font.shape.TextRun = try run_iter.next(self.alloc);
             var shaper_cells: ?[]const font.shape.Cell = null;
@@ -3058,6 +3064,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 }
 
                 const wide = cell.wide;
+                const vx: terminal.size.CellCountInt = if (vmap) |m| m[x] else @intCast(x);
                 const style: terminal.Style = if (cell.hasStyling())
                     managed_style.*
                 else
@@ -3225,7 +3232,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                         break :bg_alpha 0;
                     };
 
-                    self.cells.bgCell(y, x).* = .{
+                    self.cells.bgCell(y, vx).* = .{
                         rgb.r, rgb.g, rgb.b, bg_alpha,
                     };
                 }
@@ -3262,7 +3269,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 // This improves readability when a colored underline is used
                 // which intersects parts of the text (descenders).
                 if (underline != .none) self.addUnderline(
-                    @intCast(x),
+                    vx,
                     @intCast(y),
                     underline,
                     style.underlineColor(&state.colors.palette) orelse fg,
@@ -3274,7 +3281,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     );
                 };
 
-                if (style.flags.overline) self.addOverline(@intCast(x), @intCast(y), fg, alpha) catch |err| {
+                if (style.flags.overline) self.addOverline(vx, @intCast(y), fg, alpha) catch |err| {
                     log.warn(
                         "error adding overline to cell, will be invalid x={} y={}, err={}",
                         .{ x, y, err },
@@ -3339,6 +3346,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     }) {
                         self.addGlyph(
                             @intCast(x),
+                            vx,
                             @intCast(y),
                             state.cols,
                             cells_raw,
@@ -3357,7 +3365,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                 // Finally, draw a strikethrough if necessary.
                 if (style.flags.strikethrough) self.addStrikethrough(
-                    @intCast(x),
+                    vx,
                     @intCast(y),
                     fg,
                     alpha,
@@ -3477,6 +3485,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         fn addGlyph(
             self: *Self,
             x: terminal.size.CellCountInt,
+            grid_x: terminal.size.CellCountInt,
             y: terminal.size.CellCountInt,
             cols: usize,
             cell_raws: []const terminal.page.Cell,
@@ -3525,7 +3534,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     .text => .grayscale,
                 },
                 .bools = .{ .no_min_contrast = noMinContrast(cp) },
-                .grid_pos = .{ @intCast(x), @intCast(y) },
+                .grid_pos = .{ @intCast(grid_x), @intCast(y) },
                 .color = .{ color.r, color.g, color.b, alpha },
                 .glyph_pos = .{ render.glyph.atlas_x, render.glyph.atlas_y },
                 .glyph_size = .{ render.glyph.width, render.glyph.height },
