@@ -14,7 +14,6 @@ const math = @import("../math.zig");
 const Surface = @import("../Surface.zig");
 const link = @import("link.zig");
 const cellpkg = @import("cell.zig");
-const bidi = @import("bidi.zig");
 const noMinContrast = cellpkg.noMinContrast;
 const constraintWidth = cellpkg.constraintWidth;
 const isCovering = cellpkg.isCovering;
@@ -2770,10 +2769,10 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 // If the cursor isn't visible on the viewport, don't show
                 // a cursor. Otherwise, get our cursor cell, because we may
                 // need it for styling.
-                const cursor_vp = state.cursor.viewport orelse break :cursor;
+                const cursor_logical = state.cursor.viewport orelse break :cursor;
                 const cursor_style: terminal.Style = cursor_style: {
                     const cells = state.row_data.items(.cells);
-                    const cell = cells[cursor_vp.y].get(cursor_vp.x);
+                    const cell = cells[cursor_logical.y].get(cursor_logical.x);
                     break :cursor_style if (cell.raw.hasStyling())
                         cell.style
                     else
@@ -2782,6 +2781,20 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                 // If we have preedit text, we don't setup a cursor
                 if (preedit != null) break :cursor;
+
+                // Draw the cursor where its cell is drawn: RTL text on the
+                // cursor's row is drawn in reverse.
+                var cursor_state = state.cursor;
+                const cursor_vp = &cursor_state.viewport.?;
+                bidi: {
+                    const cursor_row = state.row_data.items(.cells)[cursor_vp.y].slice().items(.raw);
+                    const len = @min(cursor_row.len, self.cells.size.columns);
+                    if (cursor_vp.x >= len) break :bidi;
+                    const resolved = font.bidi.resolve(self.alloc, cursor_row[0..len]) catch break :bidi;
+                    const row = resolved orelse break :bidi;
+                    defer row.deinit(self.alloc);
+                    cursor_vp.x = row.visual[cursor_vp.x];
+                }
 
                 // If there isn't a cursor visual style requested then
                 // we don't render a cursor.
@@ -2827,7 +2840,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 };
 
                 self.addCursor(
-                    &state.cursor,
+                    &cursor_state,
                     style,
                     cursor_color,
                 );
@@ -2987,10 +3000,16 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             };
             run_iter_opts.applyBreakConfig(self.config.font_shaping_break);
 
-            // Visual column for each logical column, so RTL text is drawn
-            // right to left. Null when the row has no RTL text.
-            const vmap = try bidi.visualMap(self.alloc, cells_raw[0..cells_len]);
-            defer if (vmap) |m| self.alloc.free(m);
+            // Where each cell is drawn, so RTL text reads right to left.
+            // Null when the row has no RTL text.
+            // The preedit row is left alone: preedit text is drawn at
+            // logical columns on top of it.
+            const bidi_row = if (preedit_range != null and preedit_range.?.y == y)
+                null
+            else
+                try font.bidi.resolve(self.alloc, cells_raw[0..cells_len]);
+            defer if (bidi_row) |r| r.deinit(self.alloc);
+            if (bidi_row) |r| run_iter_opts.bidi_levels = r.levels;
             var run_iter = self.font_shaper.runIterator(run_iter_opts);
             var shaper_run: ?font.shape.TextRun = try run_iter.next(self.alloc);
             var shaper_cells: ?[]const font.shape.Cell = null;
@@ -3064,7 +3083,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 }
 
                 const wide = cell.wide;
-                const vx: terminal.size.CellCountInt = if (vmap) |m| m[x] else @intCast(x);
+                const vx: terminal.size.CellCountInt = if (bidi_row) |r| r.visual[x] else @intCast(x);
                 const style: terminal.Style = if (cell.hasStyling())
                     managed_style.*
                 else

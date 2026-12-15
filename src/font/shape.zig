@@ -84,6 +84,12 @@ pub const RunOptions = struct {
     /// null.
     cursor_x: ?usize = null,
 
+    /// Bidi embedding levels for the row (see `font.bidi`), or null if the
+    /// row has no RTL text. Each RTL cell is shaped on its own, so no
+    /// ligature spans cells that are drawn in reverse, and mirrored
+    /// characters such as brackets are swapped.
+    bidi_levels: ?[]const u8 = null,
+
     /// Apply the font break configuration to the run.
     pub fn applyBreakConfig(
         self: *RunOptions,

@@ -66,5 +66,4 @@ test {
     _ = size;
     _ = Thread;
     _ = State;
-    _ = @import("renderer/bidi.zig");
 }

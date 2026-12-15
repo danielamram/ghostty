@@ -18,6 +18,7 @@ pub const Glyph = @import("Glyph.zig");
 pub const glyf_rasterize = @import("glyf_rasterize.zig");
 pub const Metrics = @import("Metrics.zig");
 pub const opentype = @import("opentype.zig");
+pub const bidi = @import("bidi.zig");
 pub const shape = @import("shape.zig");
 pub const Shaper = shape.Shaper;
 pub const ShaperCache = shape.Cache;

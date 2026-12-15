@@ -1255,11 +1255,11 @@ fn selectionScrollTick(self: *Surface) !void {
     }
 
     const pos = try self.rt_surface.getCursorPos();
-    const pos_vp = self.posToViewport(pos.x, pos.y);
 
     // We need our locked state for the remainder
     self.renderer_state.mutex.lockUncancelable(global.io());
     defer self.renderer_state.mutex.unlock(global.io());
+    const pos_vp = self.posToViewport(pos.x, pos.y);
     const t: *terminal.Terminal = self.renderer_state.terminal;
 
     const selection = self.mouse.selection_gesture.autoscrollTick(t, .{
@@ -4954,11 +4954,27 @@ pub fn colorSchemeCallback(self: *Surface, scheme: apprt.ColorScheme) !void {
     self.queueIo(.{ .color_scheme_report = .{ .force = false } }, .unlocked);
 }
 
+/// Requires the renderer state mutex is held.
 pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordinate {
     // Get our grid cell
     const coord: rendererpkg.Coordinate = .{ .surface = .{ .x = xpos, .y = ypos } };
     const grid = coord.convert(.grid, self.size).grid;
-    return .{ .x = grid.x, .y = grid.y };
+    return .{ .x = self.logicalX(grid.x, grid.y), .y = grid.y };
+}
+
+/// The logical column of the cell drawn at visual column `x` of viewport
+/// row `y`. They differ only in rows with RTL text (see `font.bidi`).
+///
+/// Requires the renderer state mutex is held.
+fn logicalX(self: Surface, x: terminal.size.CellCountInt, y: u32) terminal.size.CellCountInt {
+    const screen: *terminal.Screen = self.renderer_state.terminal.screens.active;
+    const pin = screen.pages.pin(.{ .viewport = .{ .y = y } }) orelse return x;
+    const cells = pin.cells(.all);
+    if (x >= cells.len) return x;
+    const resolved = font.bidi.resolve(self.alloc, cells) catch return x;
+    const row = resolved orelse return x;
+    defer row.deinit(self.alloc);
+    return row.logical[x];
 }
 
 /// Scroll to the bottom of the viewport.

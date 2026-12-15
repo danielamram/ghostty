@@ -115,6 +115,13 @@ pub const RunIterator = struct {
                 .spacer_head, .spacer_tail => continue,
             }
 
+            // Each RTL cell is its own run: its neighbours are drawn in
+            // reverse order, so they must not form ligatures.
+            if (self.opts.bidi_levels) |levels| {
+                if (j > self.i and j < levels.len and
+                    (levels[j] & 1 == 1 or levels[j - 1] & 1 == 1)) break;
+            }
+
             // If our cell attributes are changing, then we split the run.
             // This prevents a single glyph for ">=" to be rendered with
             // one color when the two components have different styling.
@@ -280,10 +287,15 @@ pub const RunIterator = struct {
                 continue;
             }
 
-            // Add all the codepoints for our grapheme
+            // Add all the codepoints for our grapheme. RTL cells draw the
+            // mirrored form of characters such as brackets.
+            const base_cp: u21 = if (cell.codepoint() == 0) ' ' else cell.codepoint();
             try self.addCodepoint(
                 &hasher,
-                if (cell.codepoint() == 0) ' ' else cell.codepoint(),
+                if (self.opts.bidi_levels) |levels|
+                    (if (j < levels.len and levels[j] & 1 == 1) font.bidi.mirror(base_cp) else base_cp)
+                else
+                    base_cp,
                 @intCast(cluster),
             );
             if (cell.hasGrapheme()) {
